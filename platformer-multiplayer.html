@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Mini Browser Platformer</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #111; display: flex; flex-direction: column; justify-content: center; align-items: center; height: 100vh; font-family: monospace; }
+#mp-bar {
+  width: 600px;
+  height: 30px;
+  background: #222;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  gap: 6px;
+}
+#mp-bar button {
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+  background: #444;
+  color: #eee;
+  border: 1px solid #666;
+  border-radius: 3px;
+}
+#mp-bar button:hover { background: #555; }
+#mp-status {
+  font-size: 12px;
+  font-weight: bold;
+  color: #aaa;
+  flex: 1;
+  letter-spacing: 1px;
+}
+#code-input {
+  font-size: 11px;
+  width: 60px;
+  padding: 2px 4px;
+  background: #333;
+  color: #eee;
+  border: 1px solid #555;
+  border-radius: 3px;
+  display: none;
+  text-transform: uppercase;
+}
+canvas {
+  background: white;
+  display: block;
+  image-rendering: pixelated;
+  width: 600px;
+  height: 450px;
+}
+</style>
+</head>
+<body>
+<div id="mp-bar">
+  <button id="btn-host">Host</button>
+  <button id="btn-join">Join</button>
+  <input id="code-input" type="text" placeholder="code..." maxlength="4" />
+  <button id="btn-join-confirm" style="display:none;font-size:11px;padding:2px 8px;cursor:pointer;background:#444;color:#eee;border:1px solid #666;border-radius:3px;">OK</button>
+  <span id="mp-status">offline</span>
+</div>
+<canvas id="game" width="200" height="150"></canvas>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const WIDTH = 200;
+const HEIGHT = 150;
+const GROUND_HEIGHT = 110;
+const GRAVITY = 0.7;
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const LEVELS = [
+  {name:"Basis Parcours",player_start:[30,GROUND_HEIGHT-14],star:[165,GROUND_HEIGHT-70],
+   obstacles:[[40,GROUND_HEIGHT-14,18,14],[80,GROUND_HEIGHT-32,18,14],[120,GROUND_HEIGHT-46,18,14]]},
+  {name:"Trappenhuis",player_start:[10,GROUND_HEIGHT-14],star:[155,GROUND_HEIGHT-70],
+   obstacles:[[30,GROUND_HEIGHT-14,20,14],[60,GROUND_HEIGHT-28,20,14],[90,GROUND_HEIGHT-42,20,14]]},
+  {name:"Zigzag Sprint",player_start:[10,GROUND_HEIGHT-14],star:[180,GROUND_HEIGHT-28],
+   obstacles:[[40,GROUND_HEIGHT-14,15,14],[80,GROUND_HEIGHT-60,15,40],[120,GROUND_HEIGHT-14,15,14]]},
+  {name:"Dubbel Platform",player_start:[40,GROUND_HEIGHT-90],star:[180,GROUND_HEIGHT-100],
+   obstacles:[[40,GROUND_HEIGHT-60,15,40],[120,GROUND_HEIGHT-60,15,40],[40,GROUND_HEIGHT-70,35,10],
+              [120,GROUND_HEIGHT-70,35,10],[10,GROUND_HEIGHT-30,10,10],[30,GROUND_HEIGHT-50,10,10]]},
+  {name:"Brug Run",player_start:[45,GROUND_HEIGHT-75],star:[180,GROUND_HEIGHT-80],
+   obstacles:[[50,GROUND_HEIGHT-50,12,35],[150,GROUND_HEIGHT-50,12,35],[40,50,35,12],
+              [135,50,35,12],[80,65,40,10],[10,GROUND_HEIGHT-30,10,10],[30,GROUND_HEIGHT-50,10,10]]},
+  {name:"Precision Hop",player_start:[10,GROUND_HEIGHT-50],star:[185,GROUND_HEIGHT-70],
+   obstacles:[[30,GROUND_HEIGHT-14,8,14],[50,GROUND_HEIGHT-28,8,14],[70,GROUND_HEIGHT-42,8,14],
+              [90,GROUND_HEIGHT-42,8,14],[110,GROUND_HEIGHT-42,8,14],[130,GROUND_HEIGHT-42,8,14],
+              [150,GROUND_HEIGHT-42,8,14],[170,GROUND_HEIGHT-42,8,14]]},
+  {name:"De Uitdaging",player_start:[10,GROUND_HEIGHT-14],star:[180,GROUND_HEIGHT-70],
+   obstacles:[[50,GROUND_HEIGHT-30,40,10],[130,GROUND_HEIGHT-40,40,10]]},
+  {name:"Spikes & Gaps",player_start:[10,GROUND_HEIGHT-14],star:[185,GROUND_HEIGHT-56],
+   obstacles:[[40,GROUND_HEIGHT-14,15,14],[90,GROUND_HEIGHT-42,15,14],[120,GROUND_HEIGHT-56,15,14]]},
+  {name:"Sky Tower",player_start:[15,GROUND_HEIGHT-14],star:[175,45],
+   obstacles:[[35,GROUND_HEIGHT-20,12,10],[70,GROUND_HEIGHT-35,12,10],[105,GROUND_HEIGHT-50,12,10],
+              [140,GROUND_HEIGHT-65,12,10]]},
+  {name:"Long Jump",player_start:[10,GROUND_HEIGHT-14],star:[180,GROUND_HEIGHT-60],
+   obstacles:[[45,GROUND_HEIGHT-25,15,15],[100,GROUND_HEIGHT-45,50,10],[100,GROUND_HEIGHT-110,15,50]]}
+];
+
+class Dino {
+  constructor(x, y) { this.x=x; this.y=y; this.w=10; this.h=14; this.vx=0; this.vy=0; }
+  collides(o) { return(this.x<o.x+o.w&&this.x+this.w>o.x&&this.y<o.y+o.h&&this.y+this.h>o.y); }
+  canJump(obs) {
+    if(this.y>=GROUND_HEIGHT-this.h) return true;
+    for(let o of obs) {
+      if(this.x+this.w>o.x&&this.x<o.x+o.w&&Math.abs(this.y+this.h-o.y)<2) return true;
+    }
+    return false;
+  }
+  update(obs) {
+    this.x+=this.vx;
+    for(let o of obs) {
+      if(this.collides(o)) {
+        if(this.vx>0) this.x=o.x-this.w;
+        if(this.vx<0) this.x=o.x+o.w;
+      }
+    }
+    this.vy+=GRAVITY;
+    this.y+=this.vy;
+    for(let o of obs) {
+      if(this.collides(o)) {
+        if(this.vy>0){this.y=o.y-this.h;this.vy=0;}
+        if(this.vy<0){this.y=o.y+o.h;this.vy=0;}
+      }
+    }
+    this.x=Math.max(0,Math.min(WIDTH-this.w,this.x));
+    if(this.y>=GROUND_HEIGHT-this.h){this.y=GROUND_HEIGHT-this.h;this.vy=0;}
+  }
+  draw() { ctx.fillStyle="red"; ctx.fillRect(this.x,this.y,this.w,this.h); }
+}
+
+let currentLevel=0, obstacles=[], star, dino, keys={};
+let peer=null, connections=[], remotePlayers={};
+
+const statusEl = document.getElementById("mp-status");
+const codeInput = document.getElementById("code-input");
+const btnHost = document.getElementById("btn-host");
+const btnJoin = document.getElementById("btn-join");
+const btnJoinConfirm = document.getElementById("btn-join-confirm");
+
+function setStatus(msg, color="#aaa") {
+  statusEl.textContent = msg;
+  statusEl.style.color = color;
+}
+
+function generateCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for(let i=0;i<4;i++) code += chars[Math.floor(Math.random()*chars.length)];
+  return code;
+}
+
+function broadcastPosition() {
+  if(!connections.length) return;
+  const data = { type:"pos", x: Math.round(dino.x), y: Math.round(dino.y), level: currentLevel };
+  for(let conn of connections) { if(conn.open) conn.send(data); }
+}
+
+function handleData(peerId, data) {
+  if(data.type === "pos") remotePlayers[peerId] = { x: data.x, y: data.y, level: data.level };
+}
+
+function setupConn(conn) {
+  connections.push(conn);
+  conn.on("data", (data) => handleData(conn.peer, data));
+  conn.on("close", () => {
+    connections = connections.filter(c => c !== conn);
+    delete remotePlayers[conn.peer];
+    setStatus(connections.length ? `${connections.length} verbonden` : "alleen", connections.length ? "#6f6" : "#aaa");
+  });
+  conn.on("open", () => setStatus(`${connections.length} verbonden`, "#6f6"));
+}
+
+btnHost.addEventListener("click", () => {
+  if(peer) { peer.destroy(); peer=null; connections=[]; remotePlayers={}; }
+  const code = generateCode();
+  peer = new Peer(code);
+  peer.on("open", (id) => {
+    setStatus(`code: ${id}`, "#6af");
+    try { navigator.clipboard.writeText(id); } catch(e){}
+  });
+  peer.on("connection", (conn) => setupConn(conn));
+  peer.on("error", (e) => setStatus("fout: "+e.type, "#f66"));
+});
+
+btnJoin.addEventListener("click", () => {
+  codeInput.style.display = "inline-block";
+  btnJoinConfirm.style.display = "inline-block";
+  codeInput.focus();
+});
+
+btnJoinConfirm.addEventListener("click", doJoin);
+codeInput.addEventListener("keydown", (e) => { if(e.key==="Enter") doJoin(); });
+
+function doJoin() {
+  const code = codeInput.value.trim().toUpperCase();
+  if(!code) return;
+  codeInput.style.display = "none";
+  btnJoinConfirm.style.display = "none";
+  if(peer) { peer.destroy(); peer=null; connections=[]; remotePlayers={}; }
+  peer = new Peer();
+  peer.on("open", () => {
+    setStatus("verbinden...", "#fa0");
+    const conn = peer.connect(code);
+    setupConn(conn);
+  });
+  peer.on("error", (e) => setStatus("fout: "+e.type, "#f66"));
+}
+
+function loadLevel() {
+  const lvl = LEVELS[currentLevel];
+  obstacles = lvl.obstacles.map(o=>({x:o[0],y:o[1],w:o[2],h:o[3]}));
+  star = {x:lvl.star[0], y:lvl.star[1], size:10};
+  dino = new Dino(lvl.player_start[0], lvl.player_start[1]);
+}
+
+function nextLevel() {
+  currentLevel = (currentLevel+1) % LEVELS.length;
+  loadLevel();
+}
+
+window.addEventListener("keydown", e=>keys[e.key]=true);
+window.addEventListener("keyup", e=>keys[e.key]=false);
+
+let frameCount = 0;
+
+function loop() {
+  dino.vx = 0;
+  if(keys["ArrowLeft"]) dino.vx = -2.5;
+  if(keys["ArrowRight"]) dino.vx = 2.5;
+  if(keys["ArrowUp"] && dino.canJump(obstacles)) dino.vy = -7;
+  dino.update(obstacles);
+
+  if(dino.x < star.x+star.size && dino.x+dino.w > star.x &&
+     dino.y < star.y+star.size && dino.y+dino.h > star.y) nextLevel();
+
+  frameCount++;
+  if(frameCount % 2 === 0) broadcastPosition();
+
+  ctx.clearRect(0,0,WIDTH,HEIGHT);
+  ctx.fillStyle = "black";
+  ctx.fillRect(0,GROUND_HEIGHT,WIDTH,HEIGHT-GROUND_HEIGHT);
+
+  for(let o of obstacles) {
+    ctx.fillStyle = "gray";
+    ctx.fillRect(o.x,o.y,o.w,o.h);
+  }
+
+  ctx.fillStyle = "gold";
+  ctx.beginPath();
+  ctx.arc(star.x+5, star.y+5, 5, 0, Math.PI*2);
+  ctx.fill();
+
+  for(let id in remotePlayers) {
+    const rp = remotePlayers[id];
+    if(rp.level !== currentLevel) continue;
+    ctx.fillStyle = "blue";
+    ctx.fillRect(rp.x, rp.y, 10, 14);
+  }
+
+  dino.draw();
+  requestAnimationFrame(loop);
+}
+
+loadLevel();
+loop();
+</script>
+</body>
+</html>
